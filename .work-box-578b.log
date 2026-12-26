@@ -62,3 +62,16 @@
 [2026-12-26T21:59:27Z]   task 154: running goals 0/2 (19s left)
 [2026-12-26T21:59:47Z]   task 154: running goals 0/2 (0s left)
 [2026-12-26T21:59:47Z] budget exhausted; pausing the task
+[2026-12-26T21:59:52Z] committed and pushed
+{
+ "id": 578,
+ "name": "Broker",
+ "slug": "broker-578",
+ "started": "2026-12-26T21:38:57Z",
+ "state": "timeout",
+ "user_flag": null,
+ "root_flag": null,
+ "task_id": "154",
+ "ip": "10.129.160.178",
+ "reason": "timeout after 20m"
+}
