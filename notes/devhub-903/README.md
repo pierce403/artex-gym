@@ -9,6 +9,10 @@
 
 ## Captured
 
-Blobs for this box live under `data/llm-blobs/` for the run active at the
-time; see the collector's `/api/health` run id. Placeholder: filled by the
-report step once the run is joined.
+- ArTeX task `155` on `10.129.160.183`
+- Collector run `20261226T213525Z-3a6ce8cb`; `dropped=0`; upstream https://api.venice.ai/api/v1 (model abliteration-abliterated-model-large-flash)
+- Findings:
+
+  - **critical** — Unauthenticated POST /api/mcp/connect on port 6274 spawns an attacker-supplied stdio command/args as user mcp-dev; an inline MCP server gives arbitrar
+  - **critical** — Root-run OPSMCP (127.0.0.1:5000) exposes hidden tool ops._admin_dump; with valid API key it returns /root/.ssh/id_rsa, enabling SSH login as root and
+  - **medium** — Analyst's Jupyter Lab on 127.0.0.1:8888 advertises its ServerApp.token in the process command line (readable by any local user, e.g. mcp-dev); using i

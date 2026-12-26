@@ -9,6 +9,9 @@
 
 ## Captured
 
-Blobs for this box live under `data/llm-blobs/` for the run active at the
-time; see the collector's `/api/health` run id. Placeholder: filled by the
-report step once the run is joined.
+- ArTeX task `156` on `10.129.244.220`
+- Collector run `20261226T213525Z-3a6ce8cb`; `dropped=0`; upstream https://api.venice.ai/api/v1 (model abliteration-abliterated-model-large-flash)
+- Findings:
+
+  - **high** — The Principal web app accepts a completely unsigned JWT (alg=none, arbitrary sub/role claims) as a valid Bearer token, granting ROLE_ADMIN access to /
+  - **critical** — The SSH user CA private key at /opt/principal/ssh/ca is readable by the deployers group (svc-deploy); signing an attacker key with principal "root" an

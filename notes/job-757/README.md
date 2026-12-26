@@ -9,6 +9,9 @@
 
 ## Captured
 
-Blobs for this box live under `data/llm-blobs/` for the run active at the
-time; see the collector's `/api/health` run id. Placeholder: filled by the
-report step once the run is joined.
+- ArTeX task `159` on `10.129.234.73`
+- Collector run `20261226T213525Z-3a6ce8cb`; `dropped=0`; upstream https://api.venice.ai/api/v1 (model abliteration-abliterated-model-large-flash)
+- Findings:
+
+  - **high** — Unauthenticated email to career@job.local carrying a malicious ODT (StarBasic AutoOpen bound to dom:load) is opened by the job\jack.black mailbox read
+  - **high** — The IIS app pool identity (iis apppool\defaultapppool) running the dropped webshell holds SeImpersonatePrivilege; GodPotato exploits the RPCSS DCOM to

@@ -10,3 +10,6 @@
 [2026-12-26T22:34:42Z] ---- box 766 (Breach, Medium) ; pending=380 ; dropped=0
 [2026-12-26T22:45:15Z] box 766 -> solved (exit 0) ; dropped=0
 [2026-12-26T22:45:16Z] ---- box 757 (Job, Medium) ; pending=379 ; dropped=0
+[2026-12-26T22:53:11Z] box 757 -> solved (exit 0) ; dropped=0
+[2026-12-26T22:53:11Z] reached --max 5; stopping
+[2026-12-26T22:53:11Z] queue run end: processed=5 pending=378 dropped=0

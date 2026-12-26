@@ -9,6 +9,8 @@
 
 ## Captured
 
-Blobs for this box live under `data/llm-blobs/` for the run active at the
-time; see the collector's `/api/health` run id. Placeholder: filled by the
-report step once the run is joined.
+- ArTeX task `154` on `10.129.160.178`
+- Collector run `20261226T213525Z-3a6ce8cb`; `dropped=0`; upstream https://api.venice.ai/api/v1 (model abliteration-abliterated-model-large-flash)
+- Findings:
+
+  - **critical** — An unauthenticated OpenWire ExceptionResponse sent to 10.129.160.178:61616 makes ActiveMQ 5.15.15 instantiate an attacker-chosen class via its Throwab
