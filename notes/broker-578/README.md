@@ -1,8 +1,8 @@
 # Broker (HTB machine 578)
 
 - **Difficulty** 30 (Easy), Linux
-- **Started** 2026-12-26T21:13:48Z, IP `10.129.160.170`
-- **ArTeX task** 153
+- **Started** 2026-12-26T21:38:57Z, IP `10.129.160.178`
+- **ArTeX task** 154
 - **User flag** `not found` — not accepted
 - **Root flag** `not found` — not accepted
 - **Outcome** timeout (timeout after 20m)
