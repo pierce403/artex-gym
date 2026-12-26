@@ -1171,18 +1171,18 @@
    "tier": "Medium"
   },
   {
-   "attempts": 0,
+   "attempts": 1,
    "difficulty": 37,
    "free": false,
    "id": 757,
-   "ip": null,
+   "ip": "10.129.234.73",
    "name": "Job",
-   "note": "",
+   "note": "solved",
    "os": "Windows",
    "retired": true,
    "slug": "job-757",
-   "state": "pending",
-   "task_id": null,
+   "state": "solved",
+   "task_id": "159",
    "tier": "Medium"
   },
   {
