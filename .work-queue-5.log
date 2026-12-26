@@ -2,3 +2,5 @@
 [2026-12-26T21:37:33Z] ---- box 903 (DevHub, Medium) ; pending=383 ; dropped=0
 [2026-12-26T22:01:24Z] queue run start: budget=20m tier=all max=5 pending=383
 [2026-12-26T22:01:24Z] ---- box 903 (DevHub, Medium) ; pending=383 ; dropped=0
+[2026-12-26T22:07:24Z] box 903 -> solved (exit 0) ; dropped=0
+[2026-12-26T22:07:24Z] ---- box 853 (Principal, Medium) ; pending=382 ; dropped=0
