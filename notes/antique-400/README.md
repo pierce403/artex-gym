@@ -9,9 +9,62 @@
 
 ## Captured
 
-- Blob run `20261126T024001Z-8b01caa6` — 106 blobs referencing `10.129.137.131`
-- ArTeX task `20`; collector `dropped=0` for the run
+- Collector LLM run `20261126T024001Z-8b01caa6` — 106 blobs referencing `10.129.137.131`.
+- ArTeX task `20`; local task DB status `created`; collector `dropped=0` recorded for the run.
 - Findings:
 
-  - **high** — Local privilege escalation from user lp to root on HTB Antique via CVE-2021-4034 (PwnKit) in SUID /usr/bin/pkexec, yielding /root/root.txt.
-  - **high** — SNMP community 'public' on 10.129.137.131:161/udp discloses the HP JetDirect admin password (OID 1.3.6.1.4.1.11.2.3.9.1.1.13.0 = P@ssw0rd@123!!123); l
+  - **high** — Local privilege escalation from user lp to root on HTB Antique via CVE-2021-4034 (PwnKit) in SUID /usr/bin/pkexec, yielding /root/root.txt. (finding #33, `local privilege escalation (CVE-2021-4034 PwnKit)`)
+  - **high** — SNMP community 'public' on 10.129.137.131:161/udp discloses the HP JetDirect admin password (OID 1.3.6.1.4.1.11.2.3.9.1.1.13.0 = <password omitted>); logging … (finding #34, `credential disclosure via SNMP + telnet command execution (initial access)`)
+
+## Evidence-backed expansion
+
+### Enumeration
+
+- Asset: 10.129.137.131 (hostname antique), 23/tcp HP JetDirect telnet (entry), local shell as lp (finding #33)
+- Vulnerable binary: /usr/bin/pkexec, SUID root (finding #33)
+- Vulnerable package/version: policykit-1 0.105-26ubuntu1.1 (amd64) (finding #33)
+- OS / kernel: Ubuntu 20.04 base; Linux antique 5.13.0-051300-generic #202106272333 SMP Sun Jun 27 23:36:43 UTC 2021 x86_64 (finding #33)
+- Attacker context: uid=7(lp) gid=7(lp) groups=7(lp),19(lpadmin) (finding #33)
+- Parameter/vector: pkexec argv with argv[0]=NULL + attacker-controlled GCONV_PATH/CHARSET environment (finding #33)
+- Asset: 10.129.137.131 (HackTheBox "Antique"), hostname antique, Linux antique 5.13.0-051300-generic #202106272333 SMP Sun Jun 27 23:36:43 UTC 2021 x86_64. (finding #34)
+- Interface 1: UDP/161 SNMP agent, community public, HP JetDirect MIB subtree 1.3.6.1.4.1.11.2.3.9.1.1.*; leaking OID 1.3.6.1.4.1.11.2.3.9.1.1.13.0 (jdAuthPassword). (finding #34)
+- Interface 2: TCP/23 telnet, banner HP JetDirect, JetDirect parameter menu (single shared password, no username). (finding #34)
+- Also reachable: TCP/631 CUPS on localhost (relevant to the separate privesc finding, not to this one). (finding #34)
+
+### Attack path
+
+Listed by local ARTEX finding id; each recorded finding supplies its own enumeration scope, path, and reproduction detail.
+
+**Finding #33 (high, `local privilege escalation (CVE-2021-4034 PwnKit)`) — Local privilege escalation from user lp to root on HTB Antique via CVE-2021-4034 (PwnKit) in SUID /usr/bin/pkexec, yielding /root/root.txt.**
+- **Attack path:** The SUID-root binary /usr/bin/pkexec (package policykit-1 0.105-26ubuntu1.1, Ubuntu 20.04, kernel 5.13.0-051300-generic) on HTB host antique (10.129.137.131) is vulnerable to CVE-2021-4034 ("PwnKit"). Any local user — here the low-privileged lp account reached through the HP JetDirect telnet exec menu — can execute arbitrary code as uid=0 and read /root/root.txt.
+- **Reproduction / commands:** (1) Obtain the lp shell: telnet 10.129.137.131 23, answer the password prompt, then prefix each command with exec (e.g. exec id → uid=7(lp) gid=7(lp) groups=7(lp),19(lpadmin)). (2) Verify the vulnerable precondition: exec sh -c "dpkg -l policykit-1 | tail -1; find / -perm -4000 -type f 2>/dev/null | grep pk" → ii policykit-1 0.105-26ubuntu1.1 and /usr/bin/pkexec. (3) Stage the PoC in /tmp/pk (files below; cve.c, lib.c, gconv-modules written via base64 to avoid shell quoting problems). (4) Create the GCONV_PATH directory and the trigger file: mkdir -p /tmp/pk/'GCONV_PATH=.'; cp /usr/bin/true /tmp/pk/'GCONV_PATH=./pwnkit.so:.'
+
+**Finding #34 (high, `credential disclosure via SNMP + telnet command execution (initial access)`) — SNMP community 'public' on 10.129.137.131:161/udp discloses the HP JetDirect admin password (OID 1.3.6.1.4.1.11.2.3.9.1.1.13.0 = <password omitted>); logging into telnet/23 with …**
+- **Attack path:** The SNMP agent on 10.129.137.131:161/udp answers with the default community string public and returns the HP JetDirect administrative password in cleartext from OID 1.3.6.1.4.1.11.2.3.9.1.1.13.0 (jdAuthPassword, type 3 = OCTET STRING) as <password omitted>. That same password authenticates the HP JetDirect telnet service on TCP/23, whose menu exposes an exec verb ("exec: execute system commands") that runs arbitrary /bin/sh commands on the host as the service account lp (uid=7(lp) gid=7(lp) groups=7(lp),19(lpadmin)), which was used to read the 33-byte, mode -rw------- file /home/lp/user.txt.
+- **Reproduction / commands:** (1) Confirm the service set (only TCP/23 replies to the full TCP scan; SNMP is UDP and needs a separate probe): nmap -Pn -p- --min-rate 3000 -T4 10.129.137.131 (2) Query SNMP with the default community. snmpwalk/snmpget binaries were not installed in the test container, so a small BER client was used (full source in the PoC section; saved as snmpwalk.py): python3 snmpwalk.py public | head -60 If net-snmp is available, the … (3) Note the returned password for OID ...9.1.1.13.0: <password omitted>. (4) Connect to the telnet service and authenticate with that password (enter it once at the Password: <redacted>): # HP JetDirect # Password: <redacted> # >
+
+### Privilege escalation
+
+- **Finding #33 (high) — Local privilege escalation from user lp to root on HTB Antique via CVE-2021-4034 (PwnKit) in SUID /usr/bin/pkexec, yielding /root/root.txt.:** The SUID-root binary /usr/bin/pkexec (package policykit-1 0.105-26ubuntu1.1, Ubuntu 20.04, kernel 5.13.0-051300-generic) on HTB host antique (10.129.137.131) is vulnerable to CVE-2021-4034 ("PwnKit"). Any local user — here the low-privileged lp account reached through the HP JetDirect telnet exec menu — can execute arbitrary code as uid=0 and read /root/root.txt.
+- **Finding #34 (high) — SNMP community 'public' on 10.129.137.131:161/udp discloses the HP JetDirect admin password (OID 1.3.6.1.4.1.11.2.3.9.1.1.13.0 = <password omitted>) …:** The SNMP agent on 10.129.137.131:161/udp answers with the default community string public and returns the HP JetDirect administrative password in cleartext from OID 1.3.6.1.4.1.11.2.3.9.1.1.13.0 (jdAuthPassword, type 3 = OCTET STRING) as <password omitted>. That same password authenticates the HP JetDirect telnet service on TCP/23, whose menu exposes an exec verb ("exec: execute system commands") that runs arbitrary /bin/sh commands on the host as the service account lp …
+
+### Outcome
+
+- Queue state `solved`; retired `true` (`notes/queue.json`, id 400).
+- Saved note metadata: user flag present (accepted); root flag present (accepted). Raw flag values remain in `flags.txt`.
+- Local ARTEX task DB: `tasks.id=20` has status `created`.
+- Findings recorded for this task: 2 (finding IDs #33, #34).
+- Measured impact recorded in finding reports: #33: 1 of 1 successful /usr/bin/pkexec invocations returned root output: harness log ### try 0 ok len 39 → body <hex omitted> + ZZZ (33-byte root flag plus marker). Earlier attempts failed only due to the transport quirk described below (marker check showed cat: /tmp/pk/rootout.txt … | #34: Credential disclosure: 1 of 1 SNMP walk attempts succeeded. The very first OID returned by the getnext loop was the password OID and it carried the cleartext value (1.3.6.1.4.1.11.2.3.9.1.1.13.0 3 b'<password omitted>'). 60+ further OIDs in the HP JetDirect subtree were …
+
+### Source references
+
+- Queue entry: `notes/queue.json` (id 400, slug `antique-400`, state `solved`, retired `true`).
+- Task record: `data/tasks/20/` (20 files; task name `HTB Antique (10.129.137.131)`).
+- Local ARTEX task DB findings: #33, #34.
+- Captured transcripts: `data/transcripts/conv-34.jsonl`, `data/transcripts/conv-35.jsonl`, `data/transcripts/exp20-planner.jsonl`, `data/transcripts/exp20-worker-i273.jsonl`, `data/transcripts/exp20-worker-i276.jsonl`.
+- Collector LLM blobs: run `20261126T024001Z-8b01caa6` — 106 blobs referencing `10.129.137.131`.
+- Historical ARTEX run log: `.work/logs/box-400.log` (main checkout).
+
+### Evidence gaps
+
+- The ARTEX task hit the 20-minute budget and was paused (`timeout after 20m`); flags were accepted by outer run bookkeeping rather than by ARTEX goal completion.

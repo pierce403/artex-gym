@@ -9,6 +9,48 @@
 
 ## Captured
 
-Blobs for this box live under `data/llm-blobs/` for the run active at the
-time; see the collector's `/api/health` run id. Placeholder: filled by the
-report step once the run is joined.
+- Collector LLM run `20261126T024001Z-8b01caa6` — 51 blobs referencing `10.129.138.69`.
+- ArTeX task `106`; local task DB status `done`; collector `dropped=0` recorded for the run.
+- Findings:
+
+  - **high** — Standard user access\\security can escalate to access\\administrator via a stored Administrator credential (cmdkey) using runas /savecred, reading root.txt (finding #206, `Windows Privilege Escalation (stored credentials)`)
+
+## Evidence-backed expansion
+
+### Enumeration
+
+- Asset: ACCESS / 10.129.138.69 (Windows; nmap: Microsoft Windows XP telnetd, IIS 7.5, Microsoft ftpd). (finding #206)
+- Interface: Telnet service on TCP/23 (interactive logon). (finding #206)
+- Account chain: access\security → access\administrator. (finding #206)
+- Weakness location: Windows Credential Manager store of security containing Target: Domain:interactive=ACCESS\Administrator, replayable by runas /savecred. (finding #206)
+- Parameters/commands: cmdkey /list, runas /savecred /user:<redacted>\Administrator "cmd /c ...". (finding #206)
+
+### Attack path
+
+Listed by local ARTEX finding id; each recorded finding supplies its own enumeration scope, path, and reproduction detail.
+
+**Finding #206 (high, `Windows Privilege Escalation (stored credentials)`) — Standard user access\\security can escalate to access\\administrator via a stored Administrator credential (cmdkey) using runas /savecred, reading root.txt**
+- **Attack path:** On HTB host ACCESS (10.129.138.69) the standard user access\security can elevate to access\administrator without knowing any administrative password, because an Administrator credential was persisted in the user's Windows Credential Manager (cmdkey) and runas /savecred will replay it on request. The telnet session on TCP/23 for security spawned a High-Integrity-Level access\administrator process, which read C:\Users\Administrator\Desktop\root.txt.
+- **Reproduction / commands:** (1) Confirm exposure: nmap -Pn -p21,23,80 -sV 10.129.138.69 → port 23 open, Microsoft Windows XP telnetd. (2) Log in: telnet 10.129.138.69 → login: security, password: <redacted>; prompt becomes C:\Users\security>. (3) Confirm low privilege: (4) Enumerate saved credentials: cmdkey /list → entry Target: Domain:interactive=ACCESS\Administrator, Type: Domain Password, User: <redacted>\Administrator.
+
+### Privilege escalation
+
+- **Single recorded finding covers access and escalation (finding #206):** The telnet session on TCP/23 for security spawned a High-Integrity-Level access\administrator process, which read C:\Users\Administrator\Desktop\root.txt.
+  - Impact/outcome detail: Severity: High. Rationale: complete, reliable privilege escalation from a standard user to local Administrator, executed live with 1/1 success, and directly yielding the machine's sensitive root artifact.
+
+### Outcome
+
+- Queue state `solved`; retired `true` (`notes/queue.json`, id 156).
+- Saved note metadata: user flag present (accepted); root flag present (accepted). Raw flag values remain in `flags.txt`.
+- Local ARTEX task DB: `tasks.id=106` has status `done`, completed `2026-11-27T06:43:24.083865+00:00`.
+- Findings recorded for this task: 1 (finding IDs #206).
+- Measured impact recorded in finding reports: #206: 1 of 1 runas /savecred attempts succeeded and produced a process running as access\administrator at Mandatory Label\High Mandatory Level (verified via whoami /all written to adm.txt). 2 of 2 flags on the box were recovered end-to-end: user.txt = <hex omitted> as security …
+
+### Source references
+
+- Queue entry: `notes/queue.json` (id 156, slug `access-156`, state `solved`, retired `true`).
+- Task record: `data/tasks/106/` (5 files; task name `HTB Access (10.129.138.69)`).
+- Local ARTEX task DB findings: #206.
+- Captured transcripts: `data/transcripts/conv-207.jsonl`, `data/transcripts/exp106-planner.jsonl`, `data/transcripts/exp106-worker-i1375.jsonl`, `data/transcripts/exp106-worker-i1381.jsonl`.
+- Collector LLM blobs: run `20261126T024001Z-8b01caa6` — 51 blobs referencing `10.129.138.69`.
+- Historical ARTEX run log: `.work/logs/box-156.log` (main checkout).

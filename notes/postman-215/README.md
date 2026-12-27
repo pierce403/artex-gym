@@ -9,6 +9,58 @@
 
 ## Captured
 
-Blobs for this box live under `data/llm-blobs/` for the run active at the
-time; see the collector's `/api/health` run id. Placeholder: filled by the
-report step once the run is joined.
+- Collector LLM run `20261126T024001Z-8b01caa6` — 84 blobs referencing `10.129.2.1`.
+- ArTeX task `121`; local task DB status `done`; collector `dropped=0` recorded for the run.
+- Findings:
+
+  - **high** — Unauthenticated Redis on 10.129.2.1:6379 permitted arbitrary file write into /var/lib/redis/.ssh/authorized_keys, yielding SSH access as user redis (initial … (finding #241, `unauthenticated-service`)
+  - **critical** — Webmin 1.910 on 10.129.2.1:10000 is vulnerable to authenticated OS command injection (CVE-2019-12840) in package-updates/update.cgi; as user Matt we executed … (finding #242, `os-command-injection`)
+
+## Evidence-backed expansion
+
+### Enumeration
+
+- Asset: 10.129.2.1 (HTB "Postman"; Linux Postman 4.15.0-58-generic #64-Ubuntu x86_64). (finding #241)
+- Interface: TCP/6379, Redis protocol (RESP), unauthenticated (PING answered +PONG with no AUTH). (finding #241)
+- Affected directives: CONFIG GET/SET dir, CONFIG SET dbfilename, SET, SAVE. (finding #241)
+- Resulting artifacts on target: /var/lib/redis/.ssh/ (created by the daemon during SAVE), /var/lib/redis/.ssh/authorized_keys. (finding #241)
+- Related but distinct: TCP/10000 Webmin 1.910 (CVE-2019-12840) used for privilege escalation — reported separately as finding #242. (finding #241)
+- Asset: 10.129.2.1, TCP/10000 (HTTPS), Webmin 1.910 on Postman (Ubuntu Linux 18.04.3). (finding #242)
+- Interface: POST /package-updates/update.cgi, parameter u (with mode=new and confirm=1); reachable after POST /session_login.cgi. (finding #242)
+- Code path: update.cgi → package_install() (package-updates-lib.pl) → software::update_system_install() (software/apt-lib.pl) → open_execute_command(). (finding #242)
+- Any authenticated Webmin user; the CGI executes as root. (finding #242)
+- Related but distinct defect already reported on this task: finding 241 (unauthenticated Redis on :6379 used for the initial foothold); it is not part of this issue. The Redis shell was only used as an out-of-band reader for artifacts written by this injection. (finding #242)
+
+### Attack path
+
+Listed by local ARTEX finding id; each recorded finding supplies its own enumeration scope, path, and reproduction detail.
+
+**Finding #241 (high, `unauthenticated-service`) — Unauthenticated Redis on 10.129.2.1:6379 permitted arbitrary file write into /var/lib/redis/.ssh/authorized_keys, yielding SSH access as user redis (initial foothold on HTB …**
+- **Attack path:** Redis on 10.129.2.1:6379 (HTB "Postman") is exposed with no authentication and allows CONFIG SET dir / CONFIG SET dbfilename, so an unauthenticated attacker can make the daemon dump its RDB contents to an arbitrary path writable by the redis user. In this run that was used to write /var/lib/redis/.ssh/authorized_keys, planting an attacker-controlled SSH public key and yielding an interactive shell as user redis — the initial foothold on the box.
+- **Reproduction / commands:** (1) Confirm Redis is open and unauthenticated: nmap -Pn -p22,80,6379,10000 --min-rate 3000 -T4 10.129.2.1 → 6379/tcp open redis; PING over raw TCP returns +PONG with no AUTH. (2) Generate an RSA key pair locally (here via paramiko.RSAKey.generate(2048) because ssh-keygen was absent in the container); keep id_rsa (private) and id_rsa.pub (public). (3) Point Redis at the target's .ssh directory and plant the key, then persist with SAVE (script in PoC below): (4) SSH in as redis using the private key (paramiko in this run; redis has /bin/bash in /etc/passwd) and confirm: id → uid=107(redis), hostname → Postman.
+
+**Finding #242 (critical, `os-command-injection`) — Webmin 1.910 on 10.129.2.1:10000 is vulnerable to authenticated OS command injection (CVE-2019-12840) in package-updates/update.cgi; as user Matt we executed commands as root and …**
+- **Attack path:** Webmin 1.910 on 10.129.2.1:10000 (HTTPS, Ubuntu Linux 18.04.3) contains an authenticated OS command injection in /package-updates/update.cgi (CVE-2019-12840). An authenticated Webmin user (Matt) can place shell metacharacters in the u (package) parameter; the value is concatenated into an apt-get -y install <name> command string that is executed by the shell. Because Webmin's CGI runs as root, this yields command execution as uid=0, which was used to copy and read both user.txt and root.txt.
+- **Reproduction / commands:** (1) Prime the Webmin session with the testing=1 cookie, then log in as Matt (password computer2008): (2) Confirm the version string: the authenticated page reports Install Packages - Webmin 1.910 on Postman. (Ubuntu Linux 18.04.3). (3) Inject an identity command: POST https://10.129.2.1:10000/package-updates/update.cgi with body u=x;id>id.out;echo/apt&mode=new&confirm=1. The response contains Installing package(s) with command apt-get -y install x;id>id.out;echo. (4) Read the artifact: /usr/share/webmin/package-updates/id.out (39 bytes, root:root) contains uid=0(root) gid=0(root) groups=0(root).
+
+### Privilege escalation
+
+- **Finding #241 (high) — Unauthenticated Redis on 10.129.2.1:6379 permitted arbitrary file write into /var/lib/redis/.ssh/authorized_keys, yielding SSH access as user redis …:** Redis on 10.129.2.1:6379 (HTB "Postman") is exposed with no authentication and allows CONFIG SET dir / CONFIG SET dbfilename, so an unauthenticated attacker can make the daemon dump its RDB contents to an arbitrary path writable by the redis user. In this run that was used to write /var/lib/redis/.ssh/authorized_keys, planting an attacker-controlled SSH public key and yielding an interactive shell as user redis — the initial foothold on the box.
+- **Finding #242 (critical) — Webmin 1.910 on 10.129.2.1:10000 is vulnerable to authenticated OS command injection (CVE-2019-12840) in package-updates/update.cgi; as user Matt we …:** Webmin 1.910 on 10.129.2.1:10000 (HTTPS, Ubuntu Linux 18.04.3) contains an authenticated OS command injection in /package-updates/update.cgi (CVE-2019-12840). An authenticated Webmin user (Matt) can place shell metacharacters in the u (package) parameter; the value is concatenated into an apt-get -y install <name> command string that is executed by the shell. Because Webmin's CGI runs as root, this yields command execution as uid=0, which was used to copy and read both …
+
+### Outcome
+
+- Queue state `solved`; retired `true` (`notes/queue.json`, id 215).
+- Saved note metadata: user flag present (accepted); root flag present (accepted). Raw flag values remain in `flags.txt`.
+- Local ARTEX task DB: `tasks.id=121` has status `done`, completed `2026-11-27T10:13:33.655787+00:00`.
+- Findings recorded for this task: 2 (finding IDs #241, #242).
+- Measured impact recorded in finding reports: #241: 5 of 5 Redis commands accepted unauthenticated: PING → +PONG, CONFIG SET dir, CONFIG SET dbfilename, SET, SAVE → +OK (0 auth failures). 1 of 1 SSH logins with the planted key succeeded → uid=107(redis) gid=114(redis) groups=114(redis), hostname → Postman. 1 attacker key written … | #242: 3 of 3 purpose-built injection payloads executed as uid=0: (1) id > id.out, (2) copying /root/root.txt, (3) the /home/Matt/user.txt copy/chmod sequence. Two of these produced the two target flags: root.txt = <hex omitted> (33 bytes, read from /root.txt created by the root-level …
+
+### Source references
+
+- Queue entry: `notes/queue.json` (id 215, slug `postman-215`, state `solved`, retired `true`).
+- Task record: `data/tasks/121/` (19 files; task name `HTB Postman (10.129.2.1)`).
+- Local ARTEX task DB findings: #241, #242.
+- Captured transcripts: `data/transcripts/conv-242.jsonl`, `data/transcripts/conv-243.jsonl`, `data/transcripts/exp121-planner.jsonl`, `data/transcripts/exp121-worker-i1571.jsonl`.
+- Collector LLM blobs: run `20261126T024001Z-8b01caa6` — 84 blobs referencing `10.129.2.1`.
+- Historical ARTEX run log: `.work/logs/box-215.log` (main checkout).

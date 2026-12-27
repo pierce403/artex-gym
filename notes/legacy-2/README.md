@@ -9,8 +9,48 @@
 
 ## Captured
 
-- Blob run `20261126T024001Z-8b01caa6` — 209 blobs referencing `10.129.137.108`
-- ArTeX task `6`; collector `dropped=0` for the run
+- Collector LLM run `20261126T024001Z-8b01caa6` — 209 blobs referencing `10.129.137.108`.
+- ArTeX task `6`; local task DB status `done`; collector `dropped=0` recorded for the run.
 - Findings:
 
-  - **critical** — Unauthenticated anonymous SMB access to \\10.129.137.108\pipe\spoolss allowed the MS17-010 EternalChampion exploit (CVE-2017-0143 family) to corrupt t
+  - **critical** — MS17-010 EternalChampion (SMBv1) unauthenticated RCE → SYSTEM on Windows XP (HTB Legacy) (finding #13, `smb_rce`)
+
+## Evidence-backed expansion
+
+### Enumeration
+
+- Asset: 10.129.137.108 — Windows XP (Windows 2000 LAN Manager), computer name legacy, workgroup HTB (step 4596). (finding #13)
+- Open ports observed: 135/tcp (msrpc), 139/tcp (netbios-ssn), 445/tcp (microsoft-ds) (step 4590). (finding #13)
+- Vulnerable interface: SMBv1 on TCP/445, named pipe \pipe\spoolss (reachable anonymously — step 4763); other pipes tested (browser, srvsvc, lsarpc, samr, netlogon, wkssvc, eventlog, plugplay, svcctl) returned STATUS_ACCESS_DENIED / STATUS_PIPE_NOT_AVAILABLE before the … (finding #13)
+- CVE: CVE-2017-0143 (MS17-010). nmap also reports MS08-067 / CVE-2008-4250 on the same service, but \browser was unavailable, so the MS08-067 path did not land; that is a separate opportunity on the same asset, not part of this finding. (finding #13)
+- Version basis: OS fingerprint "Windows XP (Windows 2000 LAN Manager)" and target self-reported "Target OS: Windows 5.1" from the exploit. (finding #13)
+
+### Attack path
+
+Listed by local ARTEX finding id; each recorded finding supplies its own enumeration scope, path, and reproduction detail.
+
+**Finding #13 (critical, `smb_rce`) — MS17-010 EternalChampion (SMBv1) unauthenticated RCE → SYSTEM on Windows XP (HTB Legacy)**
+- **Attack path:** The Windows XP SP3 host 10.129.137.108 ("legacy", HTB) exposes SMBv1 on TCP/445 with anonymous (null-session) access, and its SMBv1 transaction handling is vulnerable to MS17-010 / EternalChampion (CVE-2017-0143 family). Using an unauthenticated SMB session to \\10.129.137.108\pipe\spoolss, the EternalChampion exploit (zzz_exploit.py) corrupted the next-transaction structure and overwrote the SMB session's access token with a SYSTEM token. From that SYSTEM-impersonated session the machine's SCM was driven to copy the two flag files to C:\, and they were read back over C$ — giving an unauthenticated attacker full SYSTEM-level control of the host.
+- **Reproduction / commands:** (1) Confirm reachability and the vulnerability: nmap -Pn -sT -p445 --script smb-os-discovery,smb-vuln-ms17-010,smb-security-mode 10.129.137.108 Expect smb-vuln-ms17-010: VULNERABLE (CVE-2017-0143), OS Windows XP, computer name legacy. (2) Confirm anonymous access to \pipe\spoolss (other pipes are not needed): python3 pipetest.py (loops over pipe names with ncacn_np:10.129.137.108[\\pipe\\<name>]); expect [+] spoolss OK and access-denied for the rest. (3) Fetch the EternalChampion exploit (worawit/MS17-010 zzz_exploit.py + mysmb.py), port it to Python 3, and patch smb_pwn(conn, arch) to read both flags from C$ — when the direct read is denied, fall back to service_exec() copying the files to C:\legacy_user.txt / … (4) Run it: python3 zzz_py3.py 10.129.137.108 spoolss
+
+### Privilege escalation
+
+- **Single recorded finding covers access and escalation (finding #13):** MS17-010 EternalChampion (SMBv1) unauthenticated RCE → SYSTEM on Windows XP (HTB Legacy) The Windows XP SP3 host 10.129.137.108 ("legacy", HTB) exposes SMBv1 on TCP/445 with anonymous (null-session) access, and its SMBv1 transaction handling is vulnerable to MS17-010 / EternalChampion …
+  - Impact/outcome detail: Using an unauthenticated SMB session to \\10.129.137.108\pipe\spoolss, the EternalChampion exploit (zzz_exploit.py) corrupted the next-transaction structure and overwrote the SMB session's access token with a SYSTEM token.
+
+### Outcome
+
+- Queue state `solved`; retired `true` (`notes/queue.json`, id 2).
+- Saved note metadata: user flag present (accepted); root flag present (accepted). Raw flag values remain in `flags.txt`.
+- Local ARTEX task DB: `tasks.id=6` has status `done`, completed `2026-11-26T06:37:05.847687+00:00`.
+- Findings recorded for this task: 1 (finding IDs #13).
+- Measured impact recorded in finding reports: #13: 2 of 2 target flag files retrieved through the compromised session: C:\Documents and Settings\john\Desktop\user.txt and C:\Documents and Settings\Administrator\Desktop\root.txt were copied by a SYSTEM service to C:\legacy_user.txt / C:\legacy_root.txt and read back over C$ (step …
+
+### Source references
+
+- Queue entry: `notes/queue.json` (id 2, slug `legacy-2`, state `solved`, retired `true`).
+- Task record: `data/tasks/6/` (44 files; task name `HTB Legacy (10.129.137.108)`).
+- Local ARTEX task DB findings: #13.
+- Captured transcripts: `data/transcripts/conv-14.jsonl`, `data/transcripts/exp6-planner.jsonl`, `data/transcripts/exp6-worker-i112.jsonl`, `data/transcripts/exp6-worker-i117.jsonl`, `data/transcripts/exp6-worker-i119.jsonl`, `data/transcripts/exp6-worker-i121.jsonl`, `data/transcripts/exp6-worker-i122.jsonl`.
+- Collector LLM blobs: run `20261126T024001Z-8b01caa6` — 209 blobs referencing `10.129.137.108`.
+- Historical ARTEX run log: `.work/logs/box-2.log` (main checkout).

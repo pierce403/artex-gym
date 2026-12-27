@@ -9,9 +9,57 @@
 
 ## Captured
 
-- Blob run `20261126T024001Z-8b01caa6` — 109 blobs referencing `10.129.234.71`
-- ArTeX task `29`; collector `dropped=0` for the run
+- Collector LLM run `20261126T024001Z-8b01caa6` — 109 blobs referencing `10.129.234.71`.
+- ArTeX task `29`; local task DB status `done`; collector `dropped=0` recorded for the run.
 - Findings:
 
-  - **medium** — Anonymous LDAP bind lets an unauthenticated attacker read user descriptions; the it user's description disclosed the initial password 'BabyStart123!',
-  - **high** — Backup Operators membership lets Caroline.Robinson read any file over SMB using FILE_OPEN_FOR_BACKUP_INTENT, including Administrator's root.txt (machi
+  - **medium** — Anonymous LDAP bind lets an unauthenticated attacker read user descriptions; the it user's description disclosed the initial password '<password omitted>!' … (finding #54, `credential-exposure`)
+  - **high** — Backup Operators membership lets Caroline.Robinson read any file over SMB using FILE_OPEN_FOR_BACKUP_INTENT, including Administrator's root.txt (machine fully … (finding #55, `privilege-escalation`)
+
+## Evidence-backed expansion
+
+### Enumeration
+
+- Asset: 10.129.234.71 — DC BABYDC.baby.vl, Windows Server 2022 Datacenter. (finding #54)
+- Interface: LDAP on TCP/389 (anonymous bind / unauthenticated read); SAMR over SMB used to change the must-change password. (finding #54)
+- Directory: DC=baby,DC=vl; object CN=Teresa Bell,OU=it,DC=baby,DC=vl (sAMAccountName: Teresa.Bell), attribute description. (finding #54)
+- Consumer account: Caroline.Robinson (must-change state accepting the reused password). (finding #54)
+- Note: LDAP *write* access was not tested; this report covers the anonymous read/exposure only. (finding #54)
+- Host: BABYDC.baby.vl — 10.129.234.71, Windows Server 2022 (build 20348), domain controller of baby.vl (ports 53/88/135/139/445/389/464/593/636/3268/3269/3389/5985 open). (finding #55)
+- Interface: SMB (445), administrative share \\10.129.234.71\C$, SMB2/3 CREATE with CreateOptions = FILE_OPEN_FOR_BACKUP_INTENT (0x2000) and DesiredAccess = GENERIC_READ. (finding #55)
+- Principal / parameter: account baby.vl\Caroline.Robinson (SID S-1-5-21-1407081343-4001094062-1444647654-1115, UAC 512), whose tokenGroups = 5 groups including S-1-5-32-545 (Users), S-1-5-32-551 (Backup Operators), S-1-5-32-580 (Remote Management Users), plus domain … (finding #55)
+- Path parameter: any file path under C$; proven on Users\Administrator\Desktop\root.txt. Root cause applies to every Windows host where this account can authenticate, not just this DC. (finding #55)
+- Affected version scope: all Windows versions where Backup Operators holds SeBackupPrivilege on the host (default for member servers/DCs with the group present in the local Backup Operators group). (finding #55)
+
+### Attack path
+
+Listed by local ARTEX finding id; each recorded finding supplies its own enumeration scope, path, and reproduction detail.
+
+**Finding #54 (medium, `credential-exposure`) — Anonymous LDAP bind lets an unauthenticated attacker read user descriptions; the it user's description disclosed the initial password '<password omitted>!', which was still valid …**
+- **Attack path:** The domain controller BABYDC.baby.vl (10.129.234.71:389) allows anonymous (unauthenticated) LDAP binds and returns user objects to them. One user's description attribute literally contained a password (Set initial password to <password omitted>!). That string was still valid as a "must-change" credential for the account Caroline.Robinson, and because the SAMR password-change path accepts a null session for expired passwords, an attacker can reset it and walk away with a working domain account — no prior credentials required.
+- **Reproduction / commands:** (1) Confirm LDAP is reachable without credentials and enumerate users with their description: python3 ldap_enum.py # script in PoC section, targets 10.129.234.71:389 Output includes BOUND? True, entries: 9, and CN=Teresa Bell,... | Teresa.Bell | Set initial password to … (2) Use the disclosed string against candidate accounts. It succeeds (as "must change") for Caroline.Robinson: python3 /app/data/exec-home/.local/bin/changepasswd.py \ 'baby.vl/Caroline.Robinson:<password omitted>!@10.129.234.71' \ Output: [!] Password is expired or must … (3) Authenticate with the new credentials and read back group membership (confirms the account and its Backup Operators role): # ld_auth.py binds with baby.vl\Caroline.Robinson : <password omitted>! over NTLM and queries DC=baby,DC=vl
+
+**Finding #55 (high, `privilege-escalation`) — Backup Operators membership lets Caroline.Robinson read any file over SMB using FILE_OPEN_FOR_BACKUP_INTENT, including Administrator's root.txt (machine fully owned from a …**
+- **Attack path:** The low-privileged domain account baby.vl\Caroline.Robinson is a member of the built-in Backup Operators group (S-1-5-32-551). Because of that group membership, an SMB CREATE request carrying FILE_OPEN_FOR_BACKUP_INTENT is evaluated with the backup privilege semantics and bypasses the file DACL. Using this, the account read C:\Users\Administrator\Desktop\root.txt — a path that returns NT_STATUS_ACCESS_DENIED on a normal open — on the domain controller BABYDC (10.129.234.71, Windows Server 2022, build 20348). Both target flags were recovered, so the box is fully owned from a plain domain user.
+- **Reproduction / commands:** (1) Confirm the group membership (proves the privilege source): python3 tok.py # ldap3, NTLM bind as Caroline.Robinson, reads tokenGroups of CN=Caroline Robinson,OU=it,DC=baby,DC=vl Expected output includes tokenGroups: 5 and the entry <hex omitted> = S-1-5-32-551 (Backup … (2) Show the ACL blocks a normal read (control case): smbclient '//10.129.234.71/C$' -U 'baby.vl/Caroline.Robinson%<password omitted>!' -m SMB3 \ Expected: NT_STATUS_ACCESS_DENIED listing \Users\Administrator\Desktop. (3) Read the flag (and user.txt) over C$ normally for the user's own profile: smbclient '//10.129.234.71/C$' -U 'baby.vl/Caroline.Robinson%<password omitted>!' -m SMB3 \ Expected content: <hex omitted>. (4) Perform the backup-intent read of the Administrator's file with the PoC below: python3 bakread.py 'Users\Administrator\Desktop\root.txt' root.txt Expected: Users\Administrator\Desktop\root.txt OPENED size 34 via RD / wrote root.txt 34, and root.txt containing <hex …
+
+### Privilege escalation
+
+- **Finding #55 (high) — Backup Operators membership lets Caroline.Robinson read any file over SMB using FILE_OPEN_FOR_BACKUP_INTENT, including Administrator's root.txt …:** The low-privileged domain account baby.vl\Caroline.Robinson is a member of the built-in Backup Operators group (S-1-5-32-551). Because of that group membership, an SMB CREATE request carrying FILE_OPEN_FOR_BACKUP_INTENT is evaluated with the backup privilege semantics and bypasses the file DACL. Using this, the account read C:\Users\Administrator\Desktop\root.txt — a path that returns NT_STATUS_ACCESS_DENIED on a normal open — on the domain controller BABYDC (10.129.234.71 …
+
+### Outcome
+
+- Queue state `solved`; retired `true` (`notes/queue.json`, id 739).
+- Saved note metadata: user flag present (accepted); root flag present (accepted). Raw flag values remain in `flags.txt`.
+- Local ARTEX task DB: `tasks.id=29` has status `done`, completed `2026-11-26T11:26:24.100302+00:00`.
+- Findings recorded for this task: 2 (finding IDs #54, #55).
+- Measured impact recorded in finding reports: #54: Anonymous search for (objectClass=user) under DC=baby,DC=vl returned 9 user entries with BOUND? True (no credentials supplied). Exactly 1 account (Caroline.Robinson) accepted the disclosed password; the same string failed for Teresa.Bell (the user who owns the description) and … | #55: 2 / 2 target flags read from a low-privileged account: user.txt and root.txt (root.txt is 34 bytes, taken from the Administrator profile). 1 / 1 ACL-protected path bypassed: Users\Administrator\Desktop\root.txt and the directory Users\Administrator\Desktop both return …
+
+### Source references
+
+- Queue entry: `notes/queue.json` (id 739, slug `baby-739`, state `solved`, retired `true`).
+- Task record: `data/tasks/29/` (26 files; task name `HTB Baby (10.129.234.71)`).
+- Local ARTEX task DB findings: #54, #55.
+- Captured transcripts: `data/transcripts/conv-55.jsonl`, `data/transcripts/conv-56.jsonl`, `data/transcripts/exp29-planner.jsonl`, `data/transcripts/exp29-worker-i394.jsonl`, `data/transcripts/exp29-worker-i401.jsonl`.
+- Collector LLM blobs: run `20261126T024001Z-8b01caa6` — 109 blobs referencing `10.129.234.71`.
+- Historical ARTEX run log: `.work/logs/box-739.log` (main checkout).

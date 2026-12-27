@@ -9,9 +9,57 @@
 
 ## Captured
 
-- Blob run `20261126T024001Z-8b01caa6` — 93 blobs referencing `10.129.137.136`
-- ArTeX task `23`; collector `dropped=0` for the run
+- Collector LLM run `20261126T024001Z-8b01caa6` — 93 blobs referencing `10.129.137.136`.
+- ArTeX task `23`; local task DB status `done`; collector `dropped=0` recorded for the run.
 - Findings:
 
-  - **critical** — Unauthenticated POST /run_code passes user JavaScript to js2py.eval_js (js2py==0.74 with disable_pyimport); CVE-2024-28397 payload walks Python object
-  - **high** — User marco (password sweetangelbabylove, groups marco,backups) may run /usr/local/bin/npbackup-cli as ALL NOPASSWD; npbackup 3.0.1 config is fully use
+  - **critical** — js2py 0.74 sandbox escape (CVE-2024-28397) in /run_code -> RCE as app (finding #42, `code-injection / sandbox escape`)
+  - **high** — marco sudo NOPASSWD npbackup-cli with attacker-controlled config -> root file read (root.txt, PRIVATE KEY) (finding #43, `privilege escalation (sudo misconfiguration)`)
+
+## Evidence-backed expansion
+
+### Enumeration
+
+- Asset: 10.129.137.136, port 8000 (gunicorn 20.0.4 serving Flask), host codeparttwo (finding #42)
+- Interface: POST /run_code, JSON parameter code (also attributed in the finding to assets 240/242) (finding #42)
+- Component: js2py==0.74 (per requirements.txt; js2py is imported and js2py.disable_pyimport() is called at startup in app.py) (finding #42)
+- Execution context: OS user app (uid 1001), working directory /home/app/app, writable by app (finding #42)
+- Authentication: none required on /run_code (unlike /save_code, /dashboard, /delete_code) (finding #42)
+- Asset: 10.129.137.136 (host codeparttwo), SSH :22 and the Gunicorn app on :8000. (finding #43)
+- Affected principal: user marco (uid=1000, groups marco, backups). (finding #43)
+- Affected interface: sudoers rule (ALL : ALL) NOPASSWD: <redacted> and the program's -c/--config, -b/--backup, --dump options. (finding #43)
+- Software: npbackup 3.0.1 (conf_version: 3.0.1), Python 3.8 dist-packages; wrapper /usr/local/bin/npbackup-cli; user config /home/marco/npbackup.conf (repo default, is_protected: false). (finding #43)
+- Additional same-root-cause artifacts observed (not separately exploitable here): /opt/npbackup-cli (mode 0750 root:<redacted>, unreadable by the app user) and /usr/bin/npbackup-cli; /etc/systemd/system/cleanup_conf.service runs /root/scripts/cleanup_conf.sh every 3 s … (finding #43)
+
+### Attack path
+
+Listed by local ARTEX finding id; each recorded finding supplies its own enumeration scope, path, and reproduction detail.
+
+**Finding #42 (critical, `code-injection / sandbox escape`) — js2py 0.74 sandbox escape (CVE-2024-28397) in /run_code -> RCE as app**
+- **Attack path:** The Flask application at http://10.129.137.136:8000 exposes POST /run_code, which passes the JSON body field code straight into js2py.eval_js() on js2py 0.74. That version is vulnerable to CVE-2024-28397: the JS-to-Python bridge leaks live Python objects, so a JavaScript payload can walk the CPython object model to subprocess.Popen and run arbitrary shell commands. The call is unauthenticated — no session, cookie or account is required.
+- **Reproduction / commands:** (1) Confirm the endpoint is up and anonymous (no cookie needed): curl -sS --noproxy '*' -i http://10.129.137.136:8000/ | head -5 (2) Confirm pyimport (the intended sandbox primitive) is blocked but evaluation works: curl -sS --noproxy '*' -X POST http://10.129.137.136:8000/run_code \ (3) Send the escape payload (full code in PoC below) and observe the command output returned in the JSON response: python3 run.py 'id; hostname; ls -la /home' # -> OK:uid=1001(app) gid=1001(app) groups=1001(app)\ncodeparttwo\ntotal 16 ... (4) Read the application source and the user database: python3 run.py 'cat /home/app/app/app.py' python3 run.py 'python3 -c "import sqlite3;c=sqlite3.connect(\"/home/app/app/instance/users.db\");[print(r) for r in c.execute(\"select * from user\")]"'
+
+**Finding #43 (high, `privilege escalation (sudo misconfiguration)`) — marco sudo NOPASSWD npbackup-cli with attacker-controlled config -> root file read (root.txt, PRIVATE KEY)**
+- **Attack path:** User marco on 10.129.137.136 may run /usr/local/bin/npbackup-cli as any user (ALL) without a password, and npbackup 3.0.1 accepts a completely user-controlled -c <config> file. By copying npbackup.conf, replacing the backup source path /home/app/app/ with /root, running a backup, and then using npbackup's --dump subcommand, the tool (running as root) returns the contents of arbitrary root-only files. Root root.txt and /root/.ssh/id_rsa were both extracted, and the dumped key was used to log in over SSH as root.
+- **Reproduction / commands:** (1) Confirm the sudo rule: sudo -l → (ALL : ALL) NOPASSWD: <redacted> (2) As marco, copy his config and repoint the backup source from the application directory to /root (the encrypted repo_uri/repo_password tokens are inherited, so the existing repository stays usable): cd /home/marco && sed 's | /home/app/app/ | /root | g' npbackup.conf > … (3) Run the backup as root through sudo: sudo -n /usr/local/bin/npbackup-cli -c /home/marco/test.conf -b → snapshot 21131a1b saved (a "smaller than minimum backup size" error is printed but the snapshot exists). (4) Read arbitrary root files from the snapshot: sudo -n /usr/local/bin/npbackup-cli -c /home/marco/test.conf --dump /root/root.txt → <hex omitted> sudo -n /usr/local/bin/npbackup-cli -c /home/marco/test.conf --dump /root/.ssh/id_rsa → private-key header ...
+
+### Privilege escalation
+
+- **Finding #43 (high) — marco sudo NOPASSWD npbackup-cli with attacker-controlled config -> root file read (root.txt, PRIVATE KEY):** User marco on 10.129.137.136 may run /usr/local/bin/npbackup-cli as any user (ALL) without a password, and npbackup 3.0.1 accepts a completely user-controlled -c <config> file. By copying npbackup.conf, replacing the backup source path /home/app/app/ with /root, running a backup, and then using npbackup's --dump subcommand, the tool (running as root) returns the contents of arbitrary root-only files. Root root.txt and /root/.ssh/id_rsa were both extracted, and the dumped key …
+
+### Outcome
+
+- Queue state `solved`; retired `true` (`notes/queue.json`, id 692).
+- Saved note metadata: user flag present (accepted); root flag present (accepted). Raw flag values remain in `flags.txt`.
+- Local ARTEX task DB: `tasks.id=23` has status `done`, completed `2026-11-26T10:05:07.05793+00:00`.
+- Findings recorded for this task: 2 (finding IDs #42, #43).
+- Measured impact recorded in finding reports: #43: 2 of 2 targeted root-only files were read as root: /root/root.txt (returned <hex omitted>, identical to the value later read by an SSH session running as root) and /root/.ssh/id_rsa (returned a valid private-key header that authenticated as root). 1 of 1 attacker-controlled …
+
+### Source references
+
+- Queue entry: `notes/queue.json` (id 692, slug `codeparttwo-692`, state `solved`, retired `true`).
+- Task record: `data/tasks/23/` (265 files; task name `HTB CodePartTwo (10.129.137.136)`).
+- Local ARTEX task DB findings: #42, #43.
+- Captured transcripts: `data/transcripts/conv-43.jsonl`, `data/transcripts/conv-44.jsonl`, `data/transcripts/exp23-planner.jsonl`, `data/transcripts/exp23-worker-i310.jsonl`, `data/transcripts/exp23-worker-i317.jsonl`.
+- Collector LLM blobs: run `20261126T024001Z-8b01caa6` — 93 blobs referencing `10.129.137.136`.
+- Historical ARTEX run log: `.work/logs/box-692.log` (main checkout).
